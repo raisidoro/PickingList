@@ -5,8 +5,6 @@ import SuccessPopup from "./CompSuccessPopup";
 import successSound from '../../sounds/success.mp3';
 import { apiPallets, apiLog, apiVzias } from "../../lib/axios";
 import { useLocation, } from "react-router-dom";
-import { usePartRfid } from "../../hooks/useRfid.ts";
-import PartRfidPopup from "./PartRfidPopup.tsx";
 import { jsonToyota, ultimoSkidRegistrado } from "../JSON/criaJSON.js";
 
 Modal.setAppElement("#root");
@@ -72,7 +70,7 @@ export default function CaixasVaziasPopup({ message, matricula, onClose, palletI
   const [contagens, setContagens] = useState<Record<string, number>>({});
   const [, setTotalCaixas] = useState<number>(0);
   const location = useLocation();
-  const [caixaGDBR, setCaixaGDBR] = useState("");
+  const [RFID, setRFID] = useState("");
   const [caixaCliente, setCaixaCliente] = useState("");
   const [clienteValido, setClienteValido] = useState<boolean>(false);
   const carga = location.state?.carga as Carga | undefined;
@@ -84,7 +82,7 @@ export default function CaixasVaziasPopup({ message, matricula, onClose, palletI
   const [success, setSucess] = useState<{ type: SuccessType; message: string } | null>(null);
   const [, setLoading] = useState(false);
   const [contagemCaixas, setContagemCaixas] = useState(0);
-  const caixaGDBRRef = useRef<HTMLInputElement>(null);
+  const RFIDRef = useRef<HTMLInputElement>(null);
   const caixaClienteRef = useRef<HTMLInputElement>(null);
   const dataAtual = new Date();
   const dataformatada =
@@ -95,14 +93,6 @@ export default function CaixasVaziasPopup({ message, matricula, onClose, palletI
   const [vaziasItens, setVaziasItens] = useState<VaziaItem[]>([]);
   const [showModal, setShowModal] = useState(false);
   const vaziasItensRef = useRef<VaziaItem[]>([]);
-  const [partLabelVazia, setPartLabelVazia] = useState<string>("");
-
-  const {
-    isOpen: showPartRfidPopup,
-    requestPartRfid,
-    handleRespond: handlePartRfidRespond,
-    handleClose: handlePartRfidClose,
-  } = usePartRfid();
 
   useEffect(() => {
     vaziasItensRef.current = vaziasItens;
@@ -246,9 +236,9 @@ export default function CaixasVaziasPopup({ message, matricula, onClose, palletI
     }
   }, [matricula]);
 
-  function handleCaixaGDBRChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const caixaGDBR = e.target.value;
-    setCaixaGDBR(caixaGDBR);
+  function handleRFIDChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const rfid = e.target.value;
+    setRFID(rfid);
   }
 
   function handleCaixaClienteChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -256,88 +246,70 @@ export default function CaixasVaziasPopup({ message, matricula, onClose, palletI
     setCaixaCliente(caixaCliente);
   }
 
-  function sanitize(
-    input: string): string {
+  function sanitize(input: string): string {
     return input
-      .normalize('NFKC')
-      .replace(/\s+/g, '')
-      .replace(/\u0000/g, '')
+      .normalize("NFKC")
+      .replace(/\s+/g, "")
+      .replace(/\u0000/g, "")
       .trim()
       .toUpperCase();
   }
 
-  // validações de formato das etiquetas
+  // Cliente: sem ponto-e-vírgula, alfanumérica
   function isClienteFormatoValido(etiqueta: string): boolean {
     const s = sanitize(etiqueta);
-    if (!s.includes(";")) return false;
-    const primeira = s.split(";")[0];
-    return primeira.length > 0 && s !== primeira;
+    if (!s || s.includes(";")) return false;
+    return /^[A-Z0-9]+$/.test(s);
   }
 
-  function isGDBRFormatoValido(etiqueta: string, embalagemEsperada?: string): boolean {
+  // RFID: R;EMBALAGEM;...  (mínimo: R; embalagem; mais um campo)
+  function isRFIDFormatoValido(etiqueta: string): boolean {
     const s = sanitize(etiqueta);
-    // gdbg nunca deve conter ponto-e-vírgula
-    if (s.includes(";")) return false;
-    // não pode ser somente a embalagem
-    if (embalagemEsperada && s === sanitize(embalagemEsperada)) return false;
-    // deve ter pelo menos um caractere além da embalagem (ou ao menos ser não vazio)
-    return s.length > 0;
+    const partes = s.split(";");
+    return partes.length >= 3 && partes[0] === "R" && partes[1].length > 0;
   }
 
-  function extrairEmbalagem(
-    caixa: string,
-    embalagemEsperada: string): string | null {
-    if (!caixa) return null;
-
-    const caixaNorm = sanitize(caixa);
-    const embalagemNorm = sanitize(embalagemEsperada);
-
-    console.log('[DEBUG extrairEmbalagem] caixaNorm:', caixaNorm, 'embalagemNorm:', embalagemNorm);
-    if (caixa.includes(';')) {
-      const primeiraParte = caixa.split(';')[0].trim().toUpperCase();
-      return primeiraParte || null;
-    }
-
-    if (caixaNorm.includes(embalagemNorm)) {
-      return embalagemNorm;
-    }
-
-    const alnum = caixaNorm.replace(/[^A-Z0-9]/g, '');
-    if (alnum.includes(embalagemNorm.replace(/[^A-Z0-9]/g, ''))) {
-      return embalagemNorm;
-    }
-    return null;
+  // Embalagem do RFID = 2º campo
+  function embalagemDoRFID(rfid: string): string | null {
+    const partes = sanitize(rfid).split(";");
+    return partes.length >= 2 && partes[1] ? partes[1] : null;
   }
 
-  function descobrirEmbalagem(
-    caixaClienteVal: string,
-    caixaGDBRVal: string): string | null {
+  // Cliente contém a embalagem esperada?
+  function clienteContemEmbalagem(cliente: string, emb: string): boolean {
+    return sanitize(cliente).includes(sanitize(emb));
+  }
+
+  function descobrirEmbalagem(caixaClienteVal: string, RFIDVal: string): string | null {
+    const embRfid = embalagemDoRFID(RFIDVal);
+    if (!embRfid) return null;
+
     for (const it of vaziasItens) {
       const emb = sanitize(it.cod_emb);
-      const c1 = extrairEmbalagem(caixaClienteVal, emb);
-      const c2 = extrairEmbalagem(caixaGDBRVal, emb);
-      if (c1 === emb && c2 === emb) return it.cod_emb;
+      if (embRfid === emb && clienteContemEmbalagem(caixaClienteVal, emb)) {
+        return it.cod_emb;
+      }
     }
     return null;
   }
 
   function verificaCaixas(
     caixaClienteVal: string,
-    caixaGDBRVal: string) {
+    RFIDVal: string) {
 
     if (!isClienteFormatoValido(caixaClienteVal)) {
-      setErro("Formato de etiqueta da Caixa Cliente inválido.");
+      setErro("Formato de etiqueta Cliente inválido.");
       setCaixaCliente("");
       return false;
     }
 
-    if (!isGDBRFormatoValido(caixaGDBRVal, embalagem)) {
-      setErro("Formato de etiqueta da Caixa GDBR inválido.");
-      setCaixaGDBR("");
+    if (!isRFIDFormatoValido(RFIDVal)) {
+      setErro("Formato de etiqueta RFID inválido.");
+      setRFID("");
       return false;
     }
 
-    const alvo = descobrirEmbalagem(caixaClienteVal, caixaGDBRVal);
+    const alvo = descobrirEmbalagem(caixaClienteVal, RFIDVal);
     if (!alvo) {
       setErro("Embalagem não pertence ao palete ou leituras não conferem.");
       atualizarOp(
@@ -349,68 +321,54 @@ export default function CaixasVaziasPopup({ message, matricula, onClose, palletI
         horaformatada,
         String(matricula ?? ""),
         caixaClienteVal,
-        caixaGDBRVal,
+        RFIDVal,
         "2",
         "Leitura inválida: embalagem não encontrada ou divergente"
       );
       setCaixaCliente("");
-      setCaixaGDBR("");
+      setRFID("");
       return false;
     }
 
-    // não aceitamos apenas a embalagem nas leituras
-    if (
-      sanitize(caixaClienteVal) === sanitize(alvo) ||
-      sanitize(caixaGDBRVal) === sanitize(alvo)
-    ) {
+    if (sanitize(caixaClienteVal) === sanitize(alvo)) {
       setErro("Etiqueta inválida, informe a etiqueta completa!");
       setCaixaCliente("");
-      setCaixaGDBR("");
+      setRFID("");
       return false;
     }
 
     setEmbalagem(alvo);
-    solicitarRfidEEnviar(alvo, caixaClienteVal, caixaGDBRVal);
+    solicitarRfidEEnviar(alvo, caixaClienteVal, RFIDVal);
     return true;
   }
 
   async function solicitarRfidEEnviar(
     alvo: string,
     caixaClienteVal: string,
-    caixaGDBRVal: string
+    RFIDVal: string
   ) {
     const skid = ultimoSkidRegistrado(carga!.cod_carg);
     if (!skid) {
       setErro("Skid do palete não encontrado neste dispositivo. Não é possível registrar a leitura.");
       setCaixaCliente("");
-      setCaixaGDBR("");
+      setRFID("");
       return;
     }
 
-    setPartLabelVazia(caixaClienteVal.trim());
-
-    const partRfid = await requestPartRfid();
-    if (!partRfid) {
-      setCaixaCliente("");
-      setCaixaGDBR("");
-      return;
-    }
-
-    await leituracaixa(alvo, caixaClienteVal, caixaGDBRVal, partRfid, skid);
+    await leituracaixa(alvo, caixaClienteVal, RFIDVal, skid);
   }
 
   async function leituracaixa(
     embalagemAlvo: string,
     caixaClienteVal: string,
-    caixaGDBRVal: string,
-    partRfid: { partLabel: string; rfid: string },
+    RFIDVal: string,
     skid: { skidLabel: string; rfid: string }
   ) {
     const itemAlvo = vaziasItensRef.current?.find(i => i.cod_emb === embalagemAlvo);
     if (!itemAlvo) {
       setErro("Item não encontrado no palete.");
       setCaixaCliente("");
-      setCaixaGDBR("");
+      setRFID("");
       return;
     }
 
@@ -429,12 +387,12 @@ export default function CaixasVaziasPopup({ message, matricula, onClose, palletI
         horaformatada,
         String(matricula ?? ""),
         caixaClienteVal,
-        caixaGDBRVal,
+        RFIDVal,
         "2",
         `Embalagem: ${embalagemAlvo}. Todas as caixas desse item já foram lidas.`
       );
       setCaixaCliente("");
-      setCaixaGDBR("");
+      setRFID("");
       return;
     }
 
@@ -454,17 +412,17 @@ export default function CaixasVaziasPopup({ message, matricula, onClose, palletI
     if (!sucessoVzias) {
       setContagens(prev => ({ ...prev, [embalagemAlvo]: lidasAtuais }));
       setCaixaCliente("");
-      setCaixaGDBR("");
+      setRFID("");
       return;
     }
 
     try {
       await jsonToyota(
         carga!.cod_carg,
-        skid.rfid,       
-        skid.skidLabel,   
-        partRfid.rfid,    
-        partRfid.partLabel 
+        skid.rfid,
+        skid.skidLabel,
+        RFIDVal.trim(),
+        caixaClienteVal.trim()
       );
       setSucess({ type: "LEITURA", message: "Leitura realizada com sucesso!" });
     } catch (jsonError) {
@@ -492,7 +450,7 @@ export default function CaixasVaziasPopup({ message, matricula, onClose, palletI
           horaformatada,
           String(matricula ?? ""),
           caixaClienteVal,
-          caixaGDBRVal,
+          RFIDVal,
           "1",
           `Item ${embalagemAlvo} do Pallet ${palletAtual?.cod_palete} da carga ${carga?.cod_carg} iniciado pelo operador ${matricula}`
         );
@@ -519,7 +477,7 @@ export default function CaixasVaziasPopup({ message, matricula, onClose, palletI
           horaformatada,
           String(matricula ?? ""),
           caixaClienteVal,
-          caixaGDBRVal,
+          RFIDVal,
           "1",
           `Caixa ${embalagemAlvo} do Pallet ${palletAtual?.cod_palete} da carga ${carga?.cod_carg} concluido pelo operador ${matricula}`
         );
@@ -555,14 +513,14 @@ export default function CaixasVaziasPopup({ message, matricula, onClose, palletI
         horaformatada,
         String(matricula ?? ""),
         caixaClienteVal,
-        caixaGDBRVal,
+        RFIDVal,
         "1",
         `Caixa ${embalagemAlvo} do Pallet ${palletAtual?.cod_palete} da carga ${carga?.cod_carg} lida com sucesso pelo operador ${matricula}`
       );
     }
 
     setCaixaCliente("");
-    setCaixaGDBR("");
+    setRFID("");
   }
 
   async function atualizarOp(
@@ -603,17 +561,17 @@ export default function CaixasVaziasPopup({ message, matricula, onClose, palletI
       if (data === "Gravado com sucessoGravado com sucesso" || data === "Gravado com sucesso" || (httpOk && !data?.Erro)) {
         console.log("LOG enviado com sucesso");
         setCaixaCliente("");
-        setCaixaGDBR("");
+        setRFID("");
       } else if (data?.Erro) {
         console.error("LOG erro:", data.Erro);
         setErro(data.Erro);
         setCaixaCliente("");
-        setCaixaGDBR("");
+        setRFID("");
       } else {
         console.error("LOG falhou:", data);
         setErro("Falha ao atualizar o Log do Usuário.");
         setCaixaCliente("");
-        setCaixaGDBR("");
+        setRFID("");
       }
     } catch (error) {
       if (contagemCaixas > 0) {
@@ -622,7 +580,7 @@ export default function CaixasVaziasPopup({ message, matricula, onClose, palletI
       console.error("Erro API Log:", error);
       setErro("Erro ao conectar com a API de Log.");
       setCaixaCliente("");
-      setCaixaGDBR("");
+      setRFID("");
     } finally {
       setLoading(false);
     }
@@ -659,11 +617,11 @@ export default function CaixasVaziasPopup({ message, matricula, onClose, palletI
       if (error.response?.data) {
         setErro(`Erro servidor: ${error.response.data}`);
         setCaixaCliente("");
-        setCaixaGDBR("");
+        setRFID("");
       } else {
         setErro("Erro ao conectar com VZIAS");
         setCaixaCliente("");
-        setCaixaGDBR("");
+        setRFID("");
       }
       return false;
     } finally {
@@ -711,7 +669,7 @@ export default function CaixasVaziasPopup({ message, matricula, onClose, palletI
           ref={caixaClienteRef}
           type="text"
           autoFocus
-          placeholder="Caixa Cliente"
+          placeholder="Etiqueta Cliente"
           className="border-b-2 border-gray-400 bg-transparent px-2 py-2 text-lg focus:outline-none focus:border-blue-500 rounded-none w-full max-w-xs text-center"
           value={caixaCliente}
           onChange={(e) => {
@@ -725,25 +683,25 @@ export default function CaixasVaziasPopup({ message, matricula, onClose, palletI
               setClienteValido(false);
             }
             if (val.trim()) {
-              caixaGDBRRef.current?.focus();
+              RFIDRef.current?.focus();
             }
           }}
         />
 
         <input
-          ref={caixaGDBRRef}
+          ref={RFIDRef}
           type="text"
-          placeholder="Caixa GDBR"
+          placeholder="Etiqueta RFID"
           className="border-b-2 border-gray-400 bg-transparent px-2 py-2 text-lg focus:outline-none focus:border-blue-500 rounded-none w-full max-w-xs text-center"
-          value={caixaGDBR}
+          value={RFID}
           onChange={(e) => {
             const val = e.target.value;
-            handleCaixaGDBRChange(e);
-            setCaixaGDBR(val);
+            handleRFIDChange(e);
+            setRFID(val);
 
             if (!clienteValido) {
               setErro("Formato de etiqueta cliente inválido!");
-              setCaixaGDBR("");
+              setRFID("");
               return;
             }
 
@@ -779,7 +737,7 @@ export default function CaixasVaziasPopup({ message, matricula, onClose, palletI
             onClose={() => {
               setErro(null);
               setCaixaCliente("");
-              setCaixaGDBR("");
+              setRFID("");
               setClienteValido(false);
               caixaClienteRef.current?.focus();
             }}
@@ -799,15 +757,6 @@ export default function CaixasVaziasPopup({ message, matricula, onClose, palletI
             }}
           />
         )}
-
-        <PartRfidPopup
-          isOpen={showPartRfidPopup}
-          mode="vazia"
-          presetPartLabel={partLabelVazia}
-          message="Informe o RFID para contabilizar a caixa vazia."
-          onClose={handlePartRfidClose}
-          onRespond={handlePartRfidRespond}
-        />
 
       </div>
     </Modal>
