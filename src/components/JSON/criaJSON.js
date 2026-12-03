@@ -203,9 +203,13 @@ async function baixarArquivo(conteudo, codCarg, sufixo = "") {
 
     for (const directory of destinos) {
       try {
+        const existente = await lerArquivoExistente(path, directory);
+        const novo = JSON.parse(conteudo);
+        const final = existente ? mesclarEstruturas(existente, novo) : novo;
+
         const res = await Filesystem.writeFile({
           path,
-          data: conteudo,
+          data: JSON.stringify(final, null, 2),
           directory,
           encoding: Encoding.UTF8,
           recursive: true,
@@ -243,6 +247,52 @@ async function baixarArquivo(conteudo, codCarg, sufixo = "") {
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
   return nome;
+}
+
+async function lerArquivoExistente(path, directory) {
+  try {
+    const res = await Filesystem.readFile({
+      path,
+      directory,
+      encoding: Encoding.UTF8,
+    });
+
+    const texto =
+      typeof res.data === "string" ? res.data : await res.data.text();
+
+    const parseado = JSON.parse(texto);
+    return parseado && Array.isArray(parseado.skids) ? parseado : null;
+  } catch (_) {
+    // arquivo não existe ou está inválido -> começa do zero
+    return null;
+  }
+}
+
+function mesmoSkid(a, b) {
+  const qrA = normalizar(a.qrCode);
+  const qrB = normalizar(b.qrCode);
+  if (qrA !== qrB) return false;
+
+  const rfidA = normalizar(a.rfid);
+  const rfidB = normalizar(b.rfid);
+
+  // se algum RFID ainda estava vazio, considera o mesmo skid
+  return !rfidA || !rfidB || rfidA === rfidB;
+}
+
+function mesclarEstruturas(existente, nova) {
+  const skids = [...existente.skids];
+
+  for (const skid of nova.skids) {
+    const idx = skids.findIndex((s) => mesmoSkid(s, skid));
+    if (idx >= 0) {
+      skids[idx] = skid; // versão mais recente (com mais parts)
+    } else {
+      skids.push(skid);
+    }
+  }
+
+  return { skids };
 }
 
 function ultimoSkid(estrutura, qrCodeNormalizado) {
